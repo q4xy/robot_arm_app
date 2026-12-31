@@ -1,25 +1,74 @@
 workflows:
-  android-debug-build:
-    name: Build Android Debug APK
+  android-debug:
+    name: Android Debug APK
     instance_type: mac_mini_m2
     max_build_duration: 30
+
     environment:
       flutter: stable
+      java: 17
+
     scripts:
-      - name: Get Flutter packages
-        script: flutter pub get
-      - name: Patch flutter_bluetooth_serial build.gradle
+      - name: Show toolchain versions
         script: |
-          GRADLE_FILE="/Users/builder/.pub-cache/hosted/pub.dev/flutter_bluetooth_serial-0.4.0/android/build.gradle"
-          echo "--- BEFORE ---"
-          head -n 15 "$GRADLE_FILE"
-          sed -i '' 's/jcenter()/mavenCentral()/g' "$GRADLE_FILE"
-          if ! grep -q "namespace" "$GRADLE_FILE"; then
-            sed -i '' 's/compileSdkVersion /namespace "io.github.edufolly.flutterbluetoothserial"\n    compileSdkVersion /g' "$GRADLE_FILE"
+          flutter --version
+          java -version
+          grep -E 'com.android|kotlin' android/settings.gradle.kts || true
+          grep distributionUrl android/gradle/wrapper/gradle-wrapper.properties || true
+
+      - name: Get Flutter packages
+        script: |
+          flutter pub get
+
+      - name: Patch flutter_bluetooth_serial
+        script: |
+          set -euo pipefail
+
+          PLUGIN_DIR="${PUB_CACHE:-$HOME/.pub-cache}/hosted/pub.dev/flutter_bluetooth_serial-0.4.0/android"
+          MANIFEST="$PLUGIN_DIR/src/main/AndroidManifest.xml"
+
+          if [ ! -f "$PLUGIN_DIR/build.gradle" ]; then
+            echo "Plugin not found at $PLUGIN_DIR"
+            exit 1
           fi
-          echo "--- AFTER ---"
-          head -n 15 "$GRADLE_FILE"
-      - name: Build Debug APK
-        script: flutter build apk --debug
+
+          # Replace the whole legacy build file instead of editing it line by line
+          cat > "$PLUGIN_DIR/build.gradle" <<'EOF'
+          group 'io.github.edufolly.flutterbluetoothserial'
+          version '1.0-SNAPSHOT'
+
+          apply plugin: 'com.android.library'
+
+          android {
+              namespace 'io.github.edufolly.flutterbluetoothserial'
+              compileSdk 36
+
+              defaultConfig {
+                  minSdk 23
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.3.0'
+          }
+          EOF
+
+          # AGP takes the namespace from build.gradle, so drop the old package attribute
+          perl -pi -e 's/\s*\bpackage="[^"]*"//' "$MANIFEST"
+
+          echo "----- patched build.gradle -----"
+          cat "$PLUGIN_DIR/build.gradle"
+          echo "----- patched AndroidManifest.xml -----"
+          cat "$MANIFEST"
+
+      - name: Build debug APK
+        script: |
+          flutter build apk --debug
+
     artifacts:
-      - build/app/outputs/flutter-apk/*.apk
+      - build/app/outputs/flutter-apk/app-debug.apk
