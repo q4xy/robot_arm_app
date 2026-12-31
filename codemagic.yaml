@@ -8,6 +8,14 @@ workflows:
     scripts:
       - name: Get Flutter packages
         script: flutter pub get
+      - name: Patch flutter_bluetooth_serial for modern Gradle
+        script: |
+          GRADLE_FILE=$(find "$PUB_CACHE" "$HOME/.pub-cache" -name "build.gradle" -path "*flutter_bluetooth_serial*" 2>/dev/null | head -n 1)
+          echo "Patching: $GRADLE_FILE"
+          sed -i '' 's/jcenter()/mavenCentral()/g' "$GRADLE_FILE"
+          if ! grep -q "namespace" "$GRADLE_FILE"; then
+            sed -i '' 's/compileSdkVersion /namespace "io.github.edufolly.flutterbluetoothserial"\n    compileSdkVersion /g' "$GRADLE_FILE"
+          fi
       - name: Build Debug APK
         script: flutter build apk --debug
     artifacts:
